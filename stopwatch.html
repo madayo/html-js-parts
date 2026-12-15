@@ -143,10 +143,7 @@
         startedAt: null,
       }))
 
-      const readTimers = () => {
-        const raw = localStorage.getItem(storageKey)
-        if (raw === null) return createTimers()
-        const timers = JSON.parse(raw)
+      const validateTimers = timers => {
         if (!Array.isArray(timers) || timers.length !== maxTimerCount ||
           !timers.every(t => t && Number.isInteger(t.id) && t.id >= 0 && t.id < maxTimerCount &&
             typeof t.name === 'string' &&
@@ -160,6 +157,68 @@
       const clock = Vue.observable({ now: Date.now() })
       const elapsedMs = (timer, now) => timer.elapsedMs +
         (timer.startedAt === null ? 0 : Math.max(0, now - timer.startedAt))
+
+      const operationPrefix = storageKey + '.op.'
+      const commitKey = storageKey + '.commit'
+
+      const applyOperation = (timers, op) => {
+        if (op.type === 'resetAll') return createTimers()
+        if (op.type === 'swap') {
+          const a = timers.find(t => t.id === op.first)
+          const b = timers.find(t => t.id === op.second)
+          if (!a || !b) throw new Error('Invalid swap')
+          return timers.map(t => t === a ? b : t === b ? a : t)
+        }
+        return timers.map(t => {
+          if (t.id !== op.id) return t
+          switch (op.type) {
+            case 'rename': return { ...t, name: op.name }
+            case 'start': return t.startedAt === null ? { ...t, startedAt: op.time } : t
+            case 'pause': return t.startedAt === null ? t : { ...t, elapsedMs: elapsedMs(t, op.time), startedAt: null }
+            case 'reset': return { ...t, elapsedMs: 0, startedAt: null }
+            default: throw new Error('Invalid timer operation')
+          }
+        })
+      }
+
+      const operationKeys = () => Object.keys(localStorage).filter(key => key.startsWith(operationPrefix)).sort()
+
+      const recordOperation = op => {
+        // Order after all visible edits, including edits made before a clock change.
+        const keys = operationKeys()
+        const last = keys.length ? parseInt(keys[keys.length - 1].slice(operationPrefix.length), 10) : 0
+        const sequence = String(last + 1).padStart(12, '0')
+        const unique = crypto.getRandomValues(new Uint32Array(4)).join('-')
+        localStorage.setItem(operationPrefix + sequence + '.' + unique, JSON.stringify(op))
+      }
+
+      const readJournal = () => {
+        // A commit interrupted during cleanup already includes its listed operations.
+        const commit = JSON.parse(localStorage.getItem(commitKey))
+        const rawTimers = localStorage.getItem(storageKey)
+        const snapshot = commit ? commit.timers : rawTimers === null ? createTimers() : JSON.parse(rawTimers)
+        let timers = validateTimers(snapshot)
+        const applied = new Set(commit ? commit.keys : [])
+        const keys = operationKeys().filter(key => !applied.has(key))
+        for (const key of keys) {
+          const raw = localStorage.getItem(key)
+          if (raw !== null) timers = applyOperation(timers, JSON.parse(raw))
+        }
+        return { timers: validateTimers(timers), keys, commit }
+      }
+
+      // Only called under the Web Lock. Repeating a commit never repeats a swap.
+      const flushJournal = () => {
+        const { timers, keys, commit } = readJournal()
+        if (!commit && !keys.length) return
+        const applied = commit ? commit.keys.concat(keys) : keys
+        localStorage.setItem(commitKey, JSON.stringify({ timers, keys: applied }))
+        localStorage.setItem(storageKey, JSON.stringify(timers))
+        for (const key of applied) {
+          if (key.startsWith(operationPrefix)) localStorage.removeItem(key)
+        }
+        localStorage.removeItem(commitKey)
+      }
 
       Vue.component('timer-display', {
         props: ['timer'],
@@ -182,7 +241,7 @@
         data: {
           timers: createTimers(),
           storageFailed: false,
-          pendingWrites: new Set(),
+          flushPending: false,
           confirmUntil: {},
           swapFrom: null,
         },
@@ -192,54 +251,56 @@
         mounted() {
           window.addEventListener('keydown', this.cancelSwapOnEscape)
           window.addEventListener('storage', event => {
-            if (event.key === storageKey || event.key === null) this.syncTimers()
+            if (event.key === null || event.key === storageKey || event.key === commitKey ||
+              event.key.startsWith(operationPrefix)) this.syncTimers()
           })
           window.addEventListener('pageshow', this.syncTimers)
-          // A queued Web Lock may not be granted before the page closes.
-          window.addEventListener('pagehide', () => {
-            this.pendingWrites.forEach(save => save())
-          })
           setInterval(() => {
             clock.now = Date.now()
           }, 100)
         },
         methods: {
           syncTimers() {
-            if (this.storageFailed || this.pendingWrites.size) return
+            if (this.storageFailed) return
             try {
-              const latest = readTimers()
-              if (JSON.stringify(latest) === JSON.stringify(this.timers)) return
-              if (latest.some((timer, i) => timer.id !== this.timers[i].id)) this.swapFrom = null
-              this.timers = latest
+              const { timers, keys, commit } = readJournal()
+              if (JSON.stringify(timers) !== JSON.stringify(this.timers)) {
+                if (timers.some((timer, i) => timer.id !== this.timers[i].id)) this.swapFrom = null
+                this.timers = timers
+              }
+              if (keys.length || commit) this.scheduleFlush()
             } catch {
               this.storageFailed = true
             }
           },
-          async updateTimers(change) {
-            // Apply immediately, then replay only this edit on the latest shared state.
-            this.timers = change(this.timers)
-            if (this.storageFailed) return
-            const save = () => {
-              if (!this.pendingWrites.delete(save) || this.storageFailed) return
-              try {
-                localStorage.setItem(storageKey, JSON.stringify(change(readTimers())))
-              } catch {
-                this.storageFailed = true
-              }
-            }
-            this.pendingWrites.add(save)
+          async scheduleFlush() {
+            if (this.flushPending) return
+            this.flushPending = true
             try {
-              if (navigator.locks) await navigator.locks.request(storageKey, save)
-              else save()
+              if (!navigator.locks) return
+              await navigator.locks.request(storageKey, flushJournal)
             } catch {
-              save()
+              // If locking or committing fails, keep pending edits for the next sync.
+              return
+            } finally {
+              this.flushPending = false
             }
             this.syncTimers()
+          },
+          updateTimers(operation) {
+            this.timers = applyOperation(this.timers, operation)
+            if (this.storageFailed) return
+            try {
+              recordOperation(operation)
+              this.scheduleFlush()
+            } catch {
+              this.storageFailed = true
+            }
           },
           rename(id, event) {
             if (event.target.composing) return
             const name = event.target.value
-            this.updateTimers(timers => timers.map(t => t.id === id ? { ...t, name } : t))
+            this.updateTimers({ type: 'rename', id, name })
           },
           cancelSwapOnEscape(event) {
             if (event.key === 'Escape') this.swapFrom = null
@@ -259,21 +320,12 @@
 
             const first = this.timers[from].id
             const second = this.timers[index].id
-            this.updateTimers(timers => {
-              const a = timers.find(t => t.id === first)
-              const b = timers.find(t => t.id === second)
-              return timers.map(t => t === a ? b : t === b ? a : t)
-            })
+            this.updateTimers({ type: 'swap', first, second })
             this.$nextTick(() => button.focus({ preventScroll: true }))
           },
           toggleTimer(timer) {
-            const now = Date.now()
-            const start = timer.startedAt === null
-            this.updateTimers(timers => timers.map(t => {
-              if (t.id !== timer.id || (t.startedAt === null) !== start) return t
-              return start ? { ...t, startedAt: now }
-                : { ...t, elapsedMs: elapsedMs(t, now), startedAt: null }
-            }))
+            const type = timer.startedAt === null ? 'start' : 'pause'
+            this.updateTimers({ type, id: timer.id, time: Date.now() })
           },
           confirming(id) {
             return this.confirmUntil[id] > performance.now()
@@ -292,14 +344,13 @@
           },
           resetTimer(timer) {
             if (!this.confirmReset(timer.id)) return
-            this.updateTimers(timers => timers.map(t => t.id === timer.id
-              ? { ...t, startedAt: null, elapsedMs: 0 } : t))
+            this.updateTimers({ type: 'reset', id: timer.id })
             this.$delete(this.confirmUntil, 'all')
           },
           allReset() {
             if (!this.confirmReset('all')) return
             this.swapFrom = null
-            this.updateTimers(createTimers)
+            this.updateTimers({ type: 'resetAll' })
             this.confirmUntil = {}
           }
         }
