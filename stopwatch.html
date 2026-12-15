@@ -36,35 +36,64 @@
       .running-border {
         animation: running-border .8s ease-in-out infinite;
       }
+
+      @media (prefers-reduced-motion: no-preference) {
+        .timer-move {
+          transition: transform .4s ease-in-out;
+        }
+
+        [data-moving] {
+          z-index: 1;
+        }
+
+        [data-moving] > div {
+          box-shadow: 0 6px 16px rgb(0 0 0 / 15%);
+        }
+      }
     </style>
   </head>
 
   <body class="bg-white text-center">
     <div id="app" class="mx-auto mt-4 max-w-full px-[10px]">
-      <div class="flex flex-wrap justify-center gap-1">
-        <div v-for="(list, index) in lists" class="p-1">
+      <transition-group name="timer" tag="div" class="flex flex-wrap justify-center gap-1">
+        <div v-for="(timer, index) in timers" :key="timer.id" class="p-1"
+          @transitionrun.self="$event.target.setAttribute('data-moving', '')"
+          @transitionend.self="$event.target.removeAttribute('data-moving')"
+          @transitioncancel.self="$event.target.removeAttribute('data-moving')">
           <div :class="[
-            'flex flex-col gap-2 rounded-md border-[2.5px] p-2 transition-colors duration-200',
-            list.accumulationMilliSeconds > 0 ? 'bg-blue-100' : 'bg-white',
-            list.status === 'running' ? 'running-border' : 'border-gray-200'
-          ]" :style="list.status === 'running' ? { animationDelay: list.blinkDelay } : {}">
+            'relative flex flex-col gap-2 rounded-md border-[2.5px] p-2 transition-colors duration-200',
+            { 'ring-2 ring-sky-500': swapFrom === index },
+            timer.startedAt !== null || timer.elapsedMs > 0 ? 'bg-blue-100' : 'bg-white',
+            timer.startedAt !== null ? 'running-border' : 'border-gray-200'
+          ]" :style="timer.startedAt !== null ? { animationDelay: `-${timer.startedAt % 800}ms` } : {}">
+            <button type="button" @click="selectForSwap(index, $event.currentTarget)"
+              class="absolute -left-[12px] -top-[12px] flex h-[19px] w-[19px] items-center justify-center rounded-full border"
+              :class="swapFrom === index
+                ? 'border-sky-600 bg-sky-600 text-white'
+                : 'border-gray-300 bg-white text-gray-500 hover:border-sky-500 hover:bg-sky-100 hover:text-sky-700'"
+              :aria-pressed="String(swapFrom === index)"
+              :aria-label="swapLabel(index) + ' — ' + (timer.name || 'Timer ' + (index + 1))"
+              :title="swapLabel(index)">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 7h18l-4-4M21 17H3l4 4" />
+              </svg>
+            </button>
             <input type="text"
               class="block h-5 w-full rounded border border-gray-300 px-2 text-[0.55rem] focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-              v-model="list.name">
+              v-model="timer.name" @input="rename(timer.id, $event)">
 
             <div class="flex flex-wrap items-center gap-2">
-              <input type="text" readonly
-                class="h-4 w-[75px] shrink-0 rounded border border-gray-300 bg-white text-center text-[0.55rem] outline-none"
-                :value="formatMs(list.accumulationMilliSeconds)">
+              <timer-display :timer="timer"></timer-display>
 
               <div class="flex gap-2 items-center justify-start">
-                <button @click="toggleTimer(index)" type="button"
-                  :aria-label="list.status === 'running' ? 'Pause' : 'Start'"
-                  :title="list.status === 'running' ? 'Pause' : 'Start'" :class="[
+                <button @click="toggleTimer(timer)" type="button"
+                  :aria-label="timer.startedAt !== null ? 'Pause' : 'Start'"
+                  :title="timer.startedAt !== null ? 'Pause' : 'Start'" :class="[
                     'flex h-4 w-8 items-center justify-center rounded text-white',
-                    list.status === 'running' ? 'bg-gray-700 hover:bg-gray-800' : 'bg-sky-500 hover:bg-sky-600'
+                    timer.startedAt !== null ? 'bg-gray-700 hover:bg-gray-800' : 'bg-sky-500 hover:bg-sky-600'
                   ]">
-                  <svg v-if="list.status === 'running'" class="h-2 w-2" viewBox="0 0 24 24" fill="currentColor"
+                  <svg v-if="timer.startedAt !== null" class="h-2 w-2" viewBox="0 0 24 24" fill="currentColor"
                     aria-hidden="true">
                     <rect x="6" y="5" width="4" height="14" rx="1" />
                     <rect x="14" y="5" width="4" height="14" rx="1" />
@@ -73,11 +102,11 @@
                     <path d="M8 5.14v13.72a1 1 0 0 0 1.51.86l10.29-6.86a1 1 0 0 0 0-1.72L9.51 4.28A1 1 0 0 0 8 5.14Z" />
                   </svg>
                 </button>
-                <button @click="resetTimer(index)" type="button"
-                  :aria-label="list.resetConfirming ? 'Are you sure?' : 'Reset'"
-                  :title="list.resetConfirming ? 'Are you sure?' : 'Reset'" :class="[
+                <button @click="resetTimer(timer)" type="button"
+                  :aria-label="confirming(timer.id) ? 'Are you sure?' : 'Reset'"
+                  :title="confirming(timer.id) ? 'Are you sure?' : 'Reset'" :class="[
                     'flex h-4 w-4 items-center justify-center rounded text-white',
-                    list.resetConfirming ? 'bg-orange-500 hover:bg-orange-600' : 'bg-red-600 hover:bg-red-700'
+                    confirming(timer.id) ? 'bg-orange-500 hover:bg-orange-600' : 'bg-red-600 hover:bg-red-700'
                   ]">
                   <svg class="h-2 w-2" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
                     stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -89,13 +118,16 @@
             </div>
           </div>
         </div>
-      </div>
+      </transition-group>
 
+      <p v-if="storageFailed" role="alert" class="mt-4 text-sm text-red-700">
+        Storage unavailable. Changes will be lost when you reload or close this page.
+      </p>
       <div class="my-4">
         <button type="button"
           class="inline-flex items-center rounded bg-red-600 px-3 py-1 text-sm font-medium text-white hover:bg-red-700"
           @click="allReset">
-          {{ allResetCondition.label }}
+          {{ confirming('all') ? 'Are you sure?' : 'Reset all' }}
         </button>
       </div>
     </div>
@@ -103,150 +135,228 @@
     <script src="https://cdn.jsdelivr.net/npm/vue@2"></script>
     <script>
       const maxTimerCount = 20
-      const runningBorderDurationMs = 2000
+      const storageKey = 'stopwatch.timers.v2'
+      const createTimers = () => Array.from({ length: maxTimerCount }, (_, id) => ({
+        id,
+        name: '',
+        elapsedMs: 0,
+        startedAt: null,
+      }))
 
-      const initTimer = id => {
-        return {
-          id: id,
-          name: '',
-          timer: null,
-          status: 'stopped',
-          runningAt: null,
-          accumulationMilliSeconds: 0,
-          blinkDelay: '0ms',
-          resetConfirming: false,
-          resetConfirmTimer: null,
+      const validateTimers = timers => {
+        if (!Array.isArray(timers) || timers.length !== maxTimerCount ||
+          !timers.every(t => t && Number.isInteger(t.id) && t.id >= 0 && t.id < maxTimerCount &&
+            typeof t.name === 'string' &&
+            Number.isFinite(t.elapsedMs) && (t.startedAt === null || Number.isFinite(t.startedAt))) ||
+          new Set(timers.map(t => t.id)).size !== maxTimerCount) {
+          throw new Error('Invalid timer data')
         }
+        return timers
       }
-      const createEmptyTimer = () => new Array(maxTimerCount).fill('').map((v, i) => { return initTimer(i) })
 
-      const allResetDefault = {
-        status: 'default',
-        label: 'Reset all'
+      const clock = Vue.observable({ now: Date.now() })
+      const elapsedMs = (timer, now) => timer.elapsedMs +
+        (timer.startedAt === null ? 0 : Math.max(0, now - timer.startedAt))
+
+      const operationPrefix = storageKey + '.op.'
+      const commitKey = storageKey + '.commit'
+
+      const applyOperation = (timers, op) => {
+        if (op.type === 'resetAll') return createTimers()
+        if (op.type === 'swap') {
+          const a = timers.find(t => t.id === op.first)
+          const b = timers.find(t => t.id === op.second)
+          if (!a || !b) throw new Error('Invalid swap')
+          return timers.map(t => t === a ? b : t === b ? a : t)
+        }
+        return timers.map(t => {
+          if (t.id !== op.id) return t
+          switch (op.type) {
+            case 'rename': return { ...t, name: op.name }
+            case 'start': return t.startedAt === null ? { ...t, startedAt: op.time } : t
+            case 'pause': return t.startedAt === null ? t : { ...t, elapsedMs: elapsedMs(t, op.time), startedAt: null }
+            case 'reset': return { ...t, elapsedMs: 0, startedAt: null }
+            default: throw new Error('Invalid timer operation')
+          }
+        })
       }
-      const allResetConfirm = {
-        status: 'confirm',
-        label: 'Are you sure?'
+
+      const operationKeys = () => Object.keys(localStorage).filter(key => key.startsWith(operationPrefix)).sort()
+
+      const recordOperation = op => {
+        // Order after all visible edits, including edits made before a clock change.
+        const keys = operationKeys()
+        const last = keys.length ? parseInt(keys[keys.length - 1].slice(operationPrefix.length), 10) : 0
+        const sequence = String(last + 1).padStart(12, '0')
+        const unique = crypto.getRandomValues(new Uint32Array(4)).join('-')
+        localStorage.setItem(operationPrefix + sequence + '.' + unique, JSON.stringify(op))
       }
-      const saveTerm = 1000 * 10
+
+      const readJournal = () => {
+        // A commit interrupted during cleanup already includes its listed operations.
+        const commit = JSON.parse(localStorage.getItem(commitKey))
+        const rawTimers = localStorage.getItem(storageKey)
+        const snapshot = commit ? commit.timers : rawTimers === null ? createTimers() : JSON.parse(rawTimers)
+        let timers = validateTimers(snapshot)
+        const applied = new Set(commit ? commit.keys : [])
+        const keys = operationKeys().filter(key => !applied.has(key))
+        for (const key of keys) {
+          const raw = localStorage.getItem(key)
+          if (raw !== null) timers = applyOperation(timers, JSON.parse(raw))
+        }
+        return { timers: validateTimers(timers), keys, commit }
+      }
+
+      // Only called under the Web Lock. Repeating a commit never repeats a swap.
+      const flushJournal = () => {
+        const { timers, keys, commit } = readJournal()
+        if (!commit && !keys.length) return
+        const applied = commit ? commit.keys.concat(keys) : keys
+        localStorage.setItem(commitKey, JSON.stringify({ timers, keys: applied }))
+        localStorage.setItem(storageKey, JSON.stringify(timers))
+        for (const key of applied) {
+          if (key.startsWith(operationPrefix)) localStorage.removeItem(key)
+        }
+        localStorage.removeItem(commitKey)
+      }
+
+      Vue.component('timer-display', {
+        props: ['timer'],
+        template: `<input type="text" readonly
+          class="h-4 w-[75px] shrink-0 rounded border border-gray-300 bg-white text-center text-[0.55rem] outline-none"
+          :value="formatted">`,
+        computed: {
+          formatted() {
+            const ms = this.timer.startedAt === null ? this.timer.elapsedMs : elapsedMs(this.timer, clock.now)
+            const seconds = Math.floor(ms / 1000)
+            return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+              .map(value => String(value).padStart(2, '0'))
+              .join(' : ')
+          }
+        }
+      })
 
       new Vue({
         el: '#app',
         data: {
-          lastLocalStorageSavedAt: new Date().getTime(),
-          allResetCondition: allResetDefault,
-          lists: createEmptyTimer()
+          timers: createTimers(),
+          storageFailed: false,
+          flushPending: false,
+          confirmUntil: {},
+          swapFrom: null,
+        },
+        created() {
+          this.syncTimers()
         },
         mounted() {
-          const savedLists = localStorage.lists ? JSON.parse(localStorage.lists) : []
-          this.lists = createEmptyTimer()
-
-          if (Array.isArray(savedLists) && savedLists.length > 0) {
-            this.lists = this.lists.map((list, index) => {
-              const saved = savedLists[index] || {}
-              return {
-                ...list,
-                ...saved,
-                id: index,
-                name: saved.name || '',
-                status: 'stopped',
-                runningAt: saved.runningAt || null,
-                accumulationMilliSeconds: Number(saved.accumulationMilliSeconds || 0),
-                resetConfirming: false,
-                resetConfirmTimer: null,
-              }
-            })
-          }
+          window.addEventListener('keydown', this.cancelSwapOnEscape)
+          window.addEventListener('storage', event => {
+            if (event.key === null || event.key === storageKey || event.key === commitKey ||
+              event.key.startsWith(operationPrefix)) this.syncTimers()
+          })
+          window.addEventListener('pageshow', this.syncTimers)
+          setInterval(() => {
+            clock.now = Date.now()
+          }, 100)
         },
         methods: {
-          formatMs(_ms) {
-            const hour = Math.floor(_ms / 3600000)
-            const minute = Math.floor((_ms - 3600000 * hour) / 60000)
-            const second = Math.floor((_ms - 3600000 * hour - 60000 * minute) / 1000)
-            const hh = ('00' + hour).slice(-2)
-            const mm = ('00' + minute).slice(-2)
-            const ss = ('00' + second).slice(-2)
-            return `${hh} : ${mm} : ${ss} `
-          },
-          toggleTimer(id) {
-            if (this.lists[id].status === 'running') {
-              this.stopTimer(id)
-            } else {
-              this.startTimer(id)
+          syncTimers() {
+            if (this.storageFailed) return
+            try {
+              const { timers, keys, commit } = readJournal()
+              if (JSON.stringify(timers) !== JSON.stringify(this.timers)) {
+                if (timers.some((timer, i) => timer.id !== this.timers[i].id)) this.swapFrom = null
+                this.timers = timers
+              }
+              if (keys.length || commit) this.scheduleFlush()
+            } catch {
+              this.storageFailed = true
             }
           },
-          startTimer(id) {
-            if (this.lists[id].status === 'stopped') {
-              this.lists[id].status = 'running'
-              this.lists[id].runningAt = Date.now()
-              this.lists[id].blinkDelay = `-${Date.now() % runningBorderDurationMs}ms`
-              this.lists[id].timer = setInterval(() => {
-                this.lists[id].accumulationMilliSeconds += (Date.now() - this.lists[id].runningAt)
-                this.lists[id].runningAt = Date.now()
-              }, 10)
+          async scheduleFlush() {
+            if (this.flushPending) return
+            this.flushPending = true
+            try {
+              if (!navigator.locks) return
+              await navigator.locks.request(storageKey, flushJournal)
+            } catch {
+              // If locking or committing fails, keep pending edits for the next sync.
+              return
+            } finally {
+              this.flushPending = false
+            }
+            this.syncTimers()
+          },
+          updateTimers(operation) {
+            this.timers = applyOperation(this.timers, operation)
+            if (this.storageFailed) return
+            try {
+              recordOperation(operation)
+              this.scheduleFlush()
+            } catch {
+              this.storageFailed = true
             }
           },
-          stopTimer(id) {
-            if (this.lists[id].status === 'running') {
-              clearInterval(this.lists[id].timer)
-              this.lists[id].timer = null
-              this.lists[id].status = 'stopped'
-              this.lists[id].runningAt = null
-            }
+          rename(id, event) {
+            if (event.target.composing) return
+            const name = event.target.value
+            this.updateTimers({ type: 'rename', id, name })
           },
-          resetTimer(id) {
-            if (!this.lists[id].resetConfirming) {
-              this.lists[id].resetConfirming = true
-              this.lists[id].resetConfirmTimer = setTimeout(() => {
-                this.lists[id].resetConfirming = false
-              }, 3000)
+          cancelSwapOnEscape(event) {
+            if (event.key === 'Escape') this.swapFrom = null
+          },
+          swapLabel(index) {
+            if (this.swapFrom === null) return 'Select to swap'
+            return this.swapFrom === index ? 'Cancel swap' : 'Swap with selected timer'
+          },
+          selectForSwap(index, button) {
+            const from = this.swapFrom
+            if (from === null) {
+              this.swapFrom = index
               return
             }
+            this.swapFrom = null
+            if (from === index) return
 
-            clearTimeout(this.lists[id].resetConfirmTimer)
-            this.lists[id].resetConfirmTimer = null
-            this.lists[id].resetConfirming = false
-
-            clearInterval(this.lists[id].timer)
-            this.lists[id].timer = null
-            this.lists[id].status = 'stopped'
-            this.lists[id].runningAt = null
-            this.lists[id].accumulationMilliSeconds = 0
-            localStorage.lists = JSON.stringify(this.lists)
-            this.lastLocalStorageSavedAt = new Date().getTime()
-            this.allResetCondition = allResetDefault
+            const first = this.timers[from].id
+            const second = this.timers[index].id
+            this.updateTimers({ type: 'swap', first, second })
+            this.$nextTick(() => button.focus({ preventScroll: true }))
+          },
+          toggleTimer(timer) {
+            const type = timer.startedAt === null ? 'start' : 'pause'
+            this.updateTimers({ type, id: timer.id, time: Date.now() })
+          },
+          confirming(id) {
+            return this.confirmUntil[id] > performance.now()
+          },
+          confirmReset(id) {
+            if (this.confirming(id)) {
+              this.$delete(this.confirmUntil, id)
+              return true
+            }
+            const deadline = performance.now() + 3000
+            this.$set(this.confirmUntil, id, deadline)
+            setTimeout(() => {
+              if (this.confirmUntil[id] === deadline) this.$delete(this.confirmUntil, id)
+            }, 3000)
+            return false
+          },
+          resetTimer(timer) {
+            if (!this.confirmReset(timer.id)) return
+            this.updateTimers({ type: 'reset', id: timer.id })
+            this.$delete(this.confirmUntil, 'all')
           },
           allReset() {
-            if (this.allResetCondition.status === allResetDefault.status) {
-              this.allResetCondition = allResetConfirm
-              setTimeout(() => {
-                this.allResetCondition = allResetDefault
-              }, 3000)
-            } else {
-              for (let i = 0; i < maxTimerCount; i++) {
-                this.stopTimer(i)
-              }
-              this.lists = createEmptyTimer()
-              localStorage.lists = JSON.stringify(this.lists)
-              this.lastLocalStorageSavedAt = new Date().getTime()
-              this.allResetCondition = allResetDefault
-            }
+            if (!this.confirmReset('all')) return
+            this.swapFrom = null
+            this.updateTimers({ type: 'resetAll' })
+            this.confirmUntil = {}
           }
-        },
-        watch: {
-          lists: {
-            handler(newValue, oldValue) {
-              const current = new Date().getTime()
-              if (this.lastLocalStorageSavedAt + saveTerm < current) {
-                localStorage.lists = JSON.stringify(this.lists)
-                this.lastLocalStorageSavedAt = current
-              }
-            },
-            deep: true
-          }
-        },
+        }
       })
     </script>
+
   </body>
 
 </html>
