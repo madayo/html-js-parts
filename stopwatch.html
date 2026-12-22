@@ -21,20 +21,44 @@
         }
       }
 
-      @keyframes running-border {
+      .running-border {
+        border-color: #bbf7d0;
+      }
 
-        0%,
-        100% {
-          border-color: #22c55e;
+      /* orbit: 周囲の長さを 100 に正規化し、カード内で一定の線速度で周回させる */
+      .orbit-svg {
+        position: absolute;
+        left: -1.25px;
+        top: -1.25px;
+        width: calc(100% + 2.5px);
+        height: calc(100% + 2.5px);
+        pointer-events: none;
+        overflow: visible;
+      }
+
+      .orbit-rect {
+        fill: none;
+        stroke: #16a34a;
+        stroke-width: 2.5px;
+        stroke-dasharray: 30 70;
+        animation: running-orbit 1.5s linear infinite;
+      }
+
+      @keyframes running-orbit {
+        from {
+          stroke-dashoffset: 0;
         }
 
-        50% {
-          border-color: #e5e7eb;
+        to {
+          stroke-dashoffset: -100;
         }
       }
 
-      .running-border {
-        animation: running-border .8s ease-in-out infinite;
+      @media (prefers-reduced-motion: reduce) {
+        .orbit-rect {
+          animation: none;
+          stroke-dasharray: none;
+        }
       }
 
       @media (prefers-reduced-motion: no-preference) {
@@ -63,9 +87,12 @@
           <div :class="[
             'relative flex flex-col gap-2 rounded-md border-[2.5px] p-2 transition-colors duration-200',
             { 'ring-2 ring-sky-500': swapFrom === index },
-            timer.startedAt !== null || timer.elapsedMs > 0 ? 'bg-blue-100' : 'bg-white',
-            timer.startedAt !== null ? 'running-border' : 'border-gray-200'
-          ]" :style="timer.startedAt !== null ? { animationDelay: `-${timer.startedAt % 800}ms` } : {}">
+            timer.startedAt !== null ? 'bg-green-50' : timer.elapsedMs > 0 ? 'bg-purple-50' : 'bg-white',
+            timer.startedAt !== null ? 'running-border' : timer.elapsedMs > 0 ? 'border-purple-300' : 'border-gray-200'
+          ]">
+            <svg v-if="timer.startedAt !== null" class="orbit-svg" aria-hidden="true">
+              <rect class="orbit-rect" x="0" y="0" width="100%" height="100%" rx="4.75" pathLength="100" />
+            </svg>
             <button type="button" @click="selectForSwap(index, $event.currentTarget)"
               class="absolute -left-[12px] -top-[12px] flex h-[19px] w-[19px] items-center justify-center rounded-full border"
               :class="swapFrom === index
@@ -249,6 +276,7 @@
           this.syncTimers()
         },
         mounted() {
+          this.alignOrbits()
           window.addEventListener('keydown', this.cancelSwapOnEscape)
           window.addEventListener('storage', event => {
             if (event.key === null || event.key === storageKey || event.key === commitKey ||
@@ -259,7 +287,16 @@
             clock.now = Date.now()
           }, 100)
         },
+        updated() {
+          this.alignOrbits()
+        },
         methods: {
+          // 全カードの周回アニメーションを同じ基準時刻に揃え、位相を一致させる
+          alignOrbits() {
+            document.getAnimations().forEach(a => {
+              if (a.animationName === 'running-orbit' && a.startTime !== 0) a.startTime = 0
+            })
+          },
           syncTimers() {
             if (this.storageFailed) return
             try {
