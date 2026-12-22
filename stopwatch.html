@@ -87,8 +87,8 @@
           <div :class="[
             'relative flex flex-col gap-2 rounded-md border-[2.5px] p-2 transition-colors duration-200',
             { 'ring-2 ring-sky-500': swapFrom === index },
-            timer.startedAt !== null ? 'bg-green-50' : timer.elapsedMs > 0 ? 'bg-purple-50' : 'bg-white',
-            timer.startedAt !== null ? 'running-border' : timer.elapsedMs > 0 ? 'border-purple-300' : 'border-gray-200'
+            timer.startedAt !== null ? 'bg-green-50' : timer.elapsedMs > 0 ? 'bg-purple-100' : 'bg-white',
+            timer.startedAt !== null ? 'running-border' : timer.elapsedMs > 0 ? 'border-purple-400' : 'border-gray-200'
           ]">
             <svg v-if="timer.startedAt !== null" class="orbit-svg" aria-hidden="true">
               <rect class="orbit-rect" x="0" y="0" width="100%" height="100%" rx="4.75" pathLength="100" />
